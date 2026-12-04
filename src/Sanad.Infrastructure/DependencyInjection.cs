@@ -1,4 +1,6 @@
 ﻿
+using Hangfire;
+using Hangfire.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +36,19 @@ public static class DependencyInjection
         services.Configure<GeminiOptions>(config.GetSection("Gemini"));
         services.AddHttpClient<IEmbeddingService, GeminiEmbeddingService>(ConfigureGemini);
         services.AddHttpClient<ILlmService, GeminiLlmService>(ConfigureGemini);
+
+        services.AddScoped<IChunkRepository, ChunkRepository>();
+        services.AddScoped<IDocumentProcessingQueue, HangfireProcessingQueue>();
+
+        services.AddScoped<IChunkSearch, ChunkSearch>();
+
+        services.AddHangfire(c => c
+        .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+        .UseSimpleAssemblyNameTypeSerializer()
+        .UseRecommendedSerializerSettings()
+        .UsePostgreSqlStorage(o => o.UseNpgsqlConnection(config.GetConnectionString("Default"))));
+
+        services.AddHangfireServer(o=>o.WorkerCount=2);
 
         return services;
     }

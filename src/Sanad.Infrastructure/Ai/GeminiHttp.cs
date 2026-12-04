@@ -12,7 +12,7 @@ internal static class GeminiHttp
     // retry على 429/500/503 بـ backoff (2s, 4s, 8s)
     public static async Task<HttpResponseMessage> SendAsync(
         HttpClient http, Func<HttpRequestMessage> create,
-        HttpCompletionOption option, CancellationToken ct, int maxAttempts = 4)
+        HttpCompletionOption option, CancellationToken ct, int maxAttempts = 5)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -28,9 +28,10 @@ internal static class GeminiHttp
                 response.Dispose();
                 throw new GeminiException(status, body);
             }
-
+            var delay=response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Min(60,5* Math.Pow(2, attempt-1)));
+            if (delay > TimeSpan.FromSeconds(90)) delay = TimeSpan.FromSeconds(90);
             response.Dispose();
-            await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+            await Task.Delay(delay, ct);
         }
     }
 }

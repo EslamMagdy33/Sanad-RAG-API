@@ -28,5 +28,13 @@ namespace Sanad.Infrastructure.Documents
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+
+        public Stream OpenRead(string path)
+        {
+           var full = Path.GetFullPath(Path.Combine(_root, path));
+            if (!full.StartsWith(_root, StringComparison.Ordinal))
+                throw new InvalidOperationException("Invalid storage path");
+            return File.OpenRead(full);
+        }
     }
 }

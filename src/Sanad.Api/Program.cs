@@ -1,10 +1,11 @@
 
+using Hangfire;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Sanad.Api.Endpoints;
 using Sanad.Application;
-using Sanad.Application.Interfaces;
+using Sanad.Application.Query;
 using Sanad.Infrastructure;
 using Sanad.Infrastructure.Auth;
 using System.Text;
@@ -17,6 +18,8 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
 
 var jwt = builder.Configuration.GetSection(JwtSettings.Section).Get<JwtSettings>()!;
+builder.Services.Configure<QueryOptions>(builder.Configuration.GetSection("Query"));
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
     {
@@ -59,22 +62,14 @@ app.UseAuthorization();
 
 app.MapAuthEndpoints();
 app.MapDocumentEndpoints();
+app.MapQueryEndpoints();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
-
-
-    app.MapGet("/dev/ai-check", async (IEmbeddingService emb, ILlmService llm, CancellationToken ct) =>
-    {
-        var v = await emb.EmbedAsync("سياسة الإجازات في الشركة", ct);
-        var sb = new System.Text.StringBuilder();
-        await foreach (var t in llm.StreamAsync("أجب بجملة واحدة بالعربي.", "ما فائدة الموافقات قبل الشراء؟", ct))
-            sb.Append(t);
-        return Results.Ok(new { embeddingDimensions = v.Length, answer = sb.ToString() });
-    });
+    app.UseHangfireDashboard("/hangfire");
 }
 if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();

@@ -25,7 +25,7 @@ public class GeminiLlmService(HttpClient http, IOptions<GeminiOptions> options) 
             {
                 Content = JsonContent.Create(payload)
             },
-            HttpCompletionOption.ResponseHeadersRead, ct);
+            HttpCompletionOption.ResponseHeadersRead, ct,maxAttempts:2);
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream);

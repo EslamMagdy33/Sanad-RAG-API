@@ -14,12 +14,15 @@ public class DocumentServiceTests
     private readonly IFileStorage _storage = Substitute.For<IFileStorage>();
     private readonly DocumentService _sut;
 
+    private readonly IDocumentProcessingQueue _queue = Substitute.For<IDocumentProcessingQueue>();
+
+
     private readonly Guid _userId = Guid.NewGuid();
     private readonly CancellationToken _ct = CancellationToken.None;
 
     public DocumentServiceTests()
     {
-        _sut = new DocumentService(_repo,_uow,_storage);
+        _sut = new DocumentService(_repo, _uow, _storage, _queue);
         _storage.SaveAsync(default, default!, default!, default).ReturnsForAnyArgs("user/file.pdf");
     }
     private static MemoryStream PdfStream() => new("%PDF-1.7 fake content"u8.ToArray());
@@ -120,6 +123,7 @@ public class DocumentServiceTests
             _sut.UploadAsync(_userId, "a.pdf", 500, PdfStream(), _ct));
 
         _storage.Received(1).Delete("user/file.pdf");
+        _queue.DidNotReceiveWithAnyArgs().Enqueue(default);
     }
 
     // ---------- Get / Delete ----------
@@ -164,6 +168,22 @@ public class DocumentServiceTests
             _storage.Delete("user/file.pdf");
         });
     }
+    [Fact]
+    public async Task Upload_Valid_EnqueuesProcessingForTheNewDocument()
+    {
+        Document? saved = null;
+        _repo.When(r => r.Add(Arg.Any<Document>())).Do(c => saved = c.Arg<Document>());
 
+        await _sut.UploadAsync(_userId, "a.pdf", 500, PdfStream(), _ct);
+
+        _queue.Received(1).Enqueue(saved!.Id);
+    }
+
+    [Fact]
+    public async Task Upload_Invalid_NeverEnqueues()
+    {
+        await _sut.UploadAsync(_userId, "a.exe", 100, PdfStream(), _ct);
+        _queue.DidNotReceiveWithAnyArgs().Enqueue(default);
+    }
 
 }

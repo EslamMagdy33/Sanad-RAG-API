@@ -12,9 +12,12 @@ public class GeminiEmbeddingService(HttpClient http, IOptions<GeminiOptions> opt
     private readonly GeminiOptions _o = options.Value;
 
     public async Task<float[]> EmbedAsync(string text, CancellationToken ct) =>
-        (await EmbedBatchAsync([text], ct))[0];
-
-    public async Task<IReadOnlyList<float[]>> EmbedBatchAsync(IReadOnlyList<string> texts, CancellationToken ct)
+    (await EmbedCoreAsync([text], maxAttempts: 2, ct))[0];
+    // [text] --> Collection Expression معناها إننا بننشئ Collection فيها عنصر واحد، وهو text.
+    // [0] --> Collection Indexing معناها إننا بنرجع أول عنصر من ال Collection اللي رجعته الدالة EmbedCoreAsync.
+    public Task<IReadOnlyList<float[]>> EmbedBatchAsync(IReadOnlyList<string> texts, CancellationToken ct) =>
+        EmbedCoreAsync(texts, maxAttempts: 5, ct);
+    public async Task<IReadOnlyList<float[]>> EmbedCoreAsync(IReadOnlyList<string> texts, int maxAttempts, CancellationToken ct)
     {
         var all = new List<float[]>(texts.Count);
 
@@ -35,7 +38,7 @@ public class GeminiEmbeddingService(HttpClient http, IOptions<GeminiOptions> opt
                 {
                     Content = JsonContent.Create(payload)
                 },
-                HttpCompletionOption.ResponseContentRead, ct);
+                HttpCompletionOption.ResponseContentRead, ct,maxAttempts);
 
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
 

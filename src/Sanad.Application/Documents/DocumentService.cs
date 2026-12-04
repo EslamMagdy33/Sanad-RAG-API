@@ -6,7 +6,7 @@ namespace Sanad.Application.Documents;
 
 public class DocumentService(
     IDocumentRepository documents,IUnitOfWork uow,
-    IFileStorage storage) : IDocumentService
+    IFileStorage storage, IDocumentProcessingQueue queue) : IDocumentService
 {
     private const long MaxBytes = 10 * 1024 * 1024;
     private static readonly string[] AllowedExtensions = [".pdf", ".txt"];
@@ -44,6 +44,8 @@ public class DocumentService(
             storage.Delete(path);   // منسيبش ملف يتيم لو الـ DB فشلت
             throw;
         }
+
+        queue.Enqueue(doc.Id); // نضيفه للمعالجة في الخلفية
 
         return ToDto(doc);
     }
