@@ -39,6 +39,7 @@ export interface components {
       | { type: "token"; text: string }
       | { type: "sources"; sources: components["schemas"]["Source"][] }
       | { type: "insufficient" }
+      | { type: "error"; code: string; text?: string }
       | { type: "done" };
   };
 }

@@ -1,34 +1,37 @@
-import { mockStream } from "./chatMock";
-import { ApiError, API_BASE_URL, authHeader } from "./client";
+import { ApiError, API_BASE_URL, authHeader, notifyUnauthorized } from "./client";
 import type { components } from "./schema";
-import type { Lang } from "../i18n/messages";
 
 export type ChatEvent = components["schemas"]["ChatEvent"];
 export type Source = components["schemas"]["Source"];
 
-const USE_MOCK = import.meta.env.VITE_CHAT_MOCK !== "false";
+type StreamOptions = {
+  question: string;
+  documentId?: string;
+  signal?: AbortSignal;
+  onEvent: (event: ChatEvent) => void;
+};
 
 /**
  * POST /api/query بـ Server-Sent Events.
- * EventSource مش بيدعم Authorization header، فبنستخدم fetch + reader.
+ * EventSource مش بيدعم Authorization header، فبنقرا الـ stream بنفسنا.
+ * بيقفل عند `done` أو `error`.
  */
-export async function streamQuery(
-  question: string,
-  documentId: string | undefined,
-  lang: Lang,
-  onEvent: (event: ChatEvent) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  if (USE_MOCK) return mockStream(question, documentId, lang, onEvent, signal);
-
-  const res = await fetch(`${API_BASE_URL}/api/query`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeader() },
-    body: JSON.stringify({ question, documentId }),
-    signal,
-  });
+export async function streamQuery({ question, documentId, signal, onEvent }: StreamOptions): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/api/query`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeader() },
+      body: JSON.stringify({ question, documentId: documentId ?? null }),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new ApiError(0, "network", "network");
+  }
 
   if (!res.ok || !res.body) {
+    if (res.status === 401) notifyUnauthorized();
     const problem = (await res.json().catch(() => null)) as { title?: string; code?: string } | null;
     throw new ApiError(res.status, problem?.code, problem?.title ?? `Request failed (${res.status})`);
   }
@@ -36,24 +39,38 @@ export async function streamQuery(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  try {
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary !== -1) {
-      const block = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
 
-      for (const line of block.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        const json = line.slice(5).trim();
-        if (json) onEvent(JSON.parse(json) as ChatEvent);
+        const data = block
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (!data) continue;
+
+        const event = JSON.parse(data) as ChatEvent;
+        onEvent(event);
+
+        if (event.type === "done" || event.type === "error") {
+          finished = true;
+          break;
+        }
       }
-      boundary = buffer.indexOf("\n\n");
     }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }

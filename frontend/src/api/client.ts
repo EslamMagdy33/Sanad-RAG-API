@@ -6,7 +6,6 @@ export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? "http://loca
 
 const TOKEN_KEY = "sanad_token";
 
-/** تذكرني = localStorage (يفضل بعد قفل المتصفح)، غير كده sessionStorage */
 export const tokenStore = {
   get(): string | null {
     return localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY);
@@ -45,6 +44,12 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
+/** بيمسح الجلسة ويرجّع لصفحة الدخول. بنستخدمها من الـ request والـ stream */
+export function notifyUnauthorized(): void {
+  tokenStore.clear();
+  onUnauthorized?.();
+}
+
 type RequestOptions = {
   method?: "GET" | "POST" | "DELETE";
   body?: unknown;
@@ -60,7 +65,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   let payload: BodyInit | undefined;
 
   if (form) {
-    payload = form; // المتصفح بيحط الـ multipart boundary بنفسه
+    payload = form;
   } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
@@ -79,10 +84,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (!res.ok) {
     const problem = data as ApiProblem | null;
-    if (res.status === 401 && auth) {
-      tokenStore.clear();
-      onUnauthorized?.();
-    }
+    if (res.status === 401 && auth) notifyUnauthorized();
     throw new ApiError(res.status, problem?.code, problem?.title ?? `Request failed (${res.status})`);
   }
 
