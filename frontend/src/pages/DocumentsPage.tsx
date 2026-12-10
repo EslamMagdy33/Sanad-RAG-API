@@ -1,25 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, CloudUpload, FileText, Layers, Loader2, MessageSquare, Trash2 } from "lucide-react";
+import { CheckCircle2, CloudUpload, FileText, Layers, Loader2, MessageSquare, Search, Trash2 } from "lucide-react";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentDto } from "../api/documents";
 import { errorKey } from "../api/errors";
 import { useI18n } from "../i18n/LanguageContext";
+import { useToast } from "../components/Toast";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { SkeletonRows } from "../components/Skeleton";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatBytes, formatDate } from "../utils/format";
 import { validateDocumentFile } from "../utils/validation";
 
 const POLL_INTERVAL_MS = 3000;
+const PAGE_SIZE = 10;
+
+type SortKey = "name" | "size" | "date";
+type SortState = { key: SortKey; dir: "asc" | "desc" };
 
 export function DocumentsPage() {
   const { t, lang } = useI18n();
+  const toast = useToast();
   const [docs, setDocs] = useState<DocumentDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortState>({ key: "date", dir: "desc" });
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [pendingDelete, setPendingDelete] = useState<DocumentDto | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -48,6 +61,18 @@ export function DocumentsPage() {
     return () => window.clearInterval(id);
   }, [hasInFlight, refresh]);
 
+  // اختصار: Ctrl + K يركّز على البحث
+  useEffect(() => {
+    function onKey(e: globalThis.KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const stats = useMemo(
     () => ({
       total: docs.length,
@@ -58,42 +83,84 @@ export function DocumentsPage() {
     [docs],
   );
 
-  async function handleFile(file: File | undefined) {
-    if (!file) return;
+  const sortedDocs = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    const filtered = term ? docs.filter((d) => d.fileName.toLowerCase().includes(term)) : docs;
+    const factor = sort.dir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sort.key === "name") return a.fileName.localeCompare(b.fileName) * factor;
+      if (sort.key === "size") return (a.sizeBytes - b.sizeBytes) * factor;
+      return (new Date(a.uploadedAt).getTime() - new Date(b.uploadedAt).getTime()) * factor;
+    });
+  }, [docs, query, sort]);
 
-    const problem = validateDocumentFile(file);
-    if (problem) {
-      setUploadError(t(problem));
-      return;
-    }
+  const visibleDocs = sortedDocs.slice(0, limit);
 
-    setUploadError(null);
+  function toggleSort(key: SortKey) {
+    setSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: key === "name" ? "asc" : "desc" },
+    );
+  }
+
+  function sortIndicator(key: SortKey): string {
+    if (sort.key !== key) return "";
+    return sort.dir === "asc" ? " ↑" : " ↓";
+  }
+
+  function ariaSort(key: SortKey): "ascending" | "descending" | "none" {
+    if (sort.key !== key) return "none";
+    return sort.dir === "asc" ? "ascending" : "descending";
+  }
+
+  /** بيرفع الملفات واحد ورا التاني، وكل ملف ليه رسالته */
+  async function handleFiles(files: File[]) {
+    if (files.length === 0) return;
+
     setUploading(true);
-    try {
-      await uploadDocument(file);
-      await refresh();
-    } catch (err) {
-      setUploadError(t(errorKey(err, "err.uploadFailed")));
-    } finally {
-      setUploading(false);
+    let done = 0;
+    setProgress({ done, total: files.length });
+
+    for (const file of files) {
+      const problem = validateDocumentFile(file);
+      if (problem) {
+        toast.error(`${file.name}: ${t(problem)}`);
+      } else {
+        try {
+          await uploadDocument(file);
+          toast.success(t("toast.uploaded", { name: file.name }));
+        } catch (err) {
+          toast.error(`${file.name}: ${t(errorKey(err, "err.uploadFailed"))}`);
+        }
+      }
+      done += 1;
+      setProgress({ done, total: files.length });
     }
+
+    setUploading(false);
+    setProgress(null);
+    await refresh();
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(false);
-    handleFile(e.dataTransfer.files[0]);
+    handleFiles(Array.from(e.dataTransfer.files));
   }
 
-  async function handleDelete(doc: DocumentDto) {
-    if (!window.confirm(t("docs.confirmDelete", { name: doc.fileName }))) return;
+  function handleDelete(doc: DocumentDto) {
+    setPendingDelete(doc);
+  }
 
+  async function performDelete(doc: DocumentDto) {
     setDeletingId(doc.id);
     try {
       await deleteDocument(doc.id);
       setDocs((prev) => prev.filter((d) => d.id !== doc.id));
+      toast.success(t("toast.deleted"));
     } catch (err) {
-      setError(t(errorKey(err, "err.deleteFailed")));
+      toast.error(t(errorKey(err, "err.deleteFailed")));
     } finally {
       setDeletingId(null);
     }
@@ -101,6 +168,22 @@ export function DocumentsPage() {
 
   return (
     <>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        icon={Trash2}
+        danger
+        title={t("confirm.deleteTitle")}
+        text={t("confirm.deleteText", { name: pendingDelete?.fileName ?? "" })}
+        confirmLabel={t("confirm.yesDelete")}
+        cancelLabel={t("confirm.cancel")}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const doc = pendingDelete;
+          setPendingDelete(null);
+          if (doc) performDelete(doc);
+        }}
+      />
+
       <div className="page-head">
         <div>
           <h1 className="page-title">{t("docs.title")}</h1>
@@ -132,6 +215,7 @@ export function DocumentsPage() {
             {uploading ? (
               <>
                 <span className="spinner" /> {t("docs.uploading")}
+                {progress && <span className="progress-count">{` ${progress.done}/${progress.total}`}</span>}
               </>
             ) : (
               t("docs.choose")
@@ -140,19 +224,16 @@ export function DocumentsPage() {
         </div>
         <p className="drop-hint muted">{t("docs.hint")}</p>
 
-        {uploadError && (
-          <div role="alert" className="alert alert-error drop-alert">{uploadError}</div>
-        )}
-
         <input
           ref={inputRef}
           type="file"
           hidden
+          multiple
           accept=".pdf,.txt,application/pdf,text/plain"
           onChange={(e) => {
-            const file = e.target.files?.[0];
+            const files = Array.from(e.target.files ?? []);
             e.target.value = "";
-            handleFile(file);
+            handleFiles(files);
           }}
         />
       </div>
@@ -167,25 +248,60 @@ export function DocumentsPage() {
       {error && <div role="alert" className="alert alert-error page-alert">{error}</div>}
 
       <div className="card table-card">
+        <div className="table-toolbar">
+          <label className="search-box">
+            <Search size={18} />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setLimit(PAGE_SIZE);
+              }}
+              placeholder={t("docs.search")}
+              aria-label={t("docs.search")}
+              title={t("docs.shortcutHint")}
+            />
+          </label>
+        </div>
+
         <div className="table-wrap">
           {loading ? (
-            <div className="empty">{t("common.loading")}</div>
+            <SkeletonRows rows={4} />
           ) : docs.length === 0 ? (
             <div className="empty">{t("docs.empty")}</div>
+          ) : sortedDocs.length === 0 ? (
+            <div className="empty">{t("docs.noResults")}</div>
           ) : (
             <table>
               <thead>
                 <tr>
-                  <th>{t("docs.colName")}</th>
-                  <th>{t("docs.colSize")}</th>
+                  <th aria-sort={ariaSort("name")}>
+                    <button type="button" className="sort-btn" onClick={() => toggleSort("name")}>
+                      {t("docs.colName")}
+                      {sortIndicator("name")}
+                    </button>
+                  </th>
+                  <th aria-sort={ariaSort("size")}>
+                    <button type="button" className="sort-btn" onClick={() => toggleSort("size")}>
+                      {t("docs.colSize")}
+                      {sortIndicator("size")}
+                    </button>
+                  </th>
                   <th>{t("docs.colPages")}</th>
                   <th>{t("docs.colStatus")}</th>
-                  <th>{t("docs.colUploaded")}</th>
+                  <th aria-sort={ariaSort("date")}>
+                    <button type="button" className="sort-btn" onClick={() => toggleSort("date")}>
+                      {t("docs.colUploaded")}
+                      {sortIndicator("date")}
+                    </button>
+                  </th>
                   <th>{t("docs.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
-                {docs.map((doc) => (
+                {visibleDocs.map((doc) => (
                   <tr key={doc.id}>
                     <td>
                       <div className="file-name en">{doc.fileName}</div>
@@ -225,6 +341,14 @@ export function DocumentsPage() {
             </table>
           )}
         </div>
+
+        {!loading && sortedDocs.length > limit && (
+          <div className="show-more">
+            <button type="button" className="btn btn-outline" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
+              {t("docs.showMore")}
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

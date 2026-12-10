@@ -8,13 +8,20 @@ const KNOWN_CODES = new Set([
   "document.unsupported_type",
   "document.invalid_pdf",
   "document.not_found",
+  "query.empty",
+  "query.too_long",
+  "query.document_not_ready",
+  "ai.unavailable",
 ]);
 
-/** بيرجّع مفتاح الترجمة المناسب للخطأ، والـ fallback لو الكود مش معروف */
+/** بيحول كود الخطأ من الباك لمفتاح ترجمة، ولو الكود مش معروف بيرجّع الـ fallback */
+export function messageKeyForCode(code: string | undefined, fallback: MessageKey): MessageKey {
+  if (code === "network") return "err.network";
+  if (code && KNOWN_CODES.has(code)) return `err.${code}` as MessageKey;
+  return fallback;
+}
+
 export function errorKey(err: unknown, fallback: MessageKey): MessageKey {
-  if (err instanceof ApiError) {
-    if (err.code === "network") return "err.network";
-    if (err.code && KNOWN_CODES.has(err.code)) return `err.${err.code}` as MessageKey;
-  }
+  if (err instanceof ApiError) return messageKeyForCode(err.code, fallback);
   return fallback;
 }

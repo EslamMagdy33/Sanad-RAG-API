@@ -8,6 +8,7 @@ import { Footer } from "./Footer";
 import { Logo } from "./Logo";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { QuickActions } from "./QuickActions";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { UserAvatar } from "./UserAvatar";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -25,6 +26,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -70,7 +72,7 @@ export function AppShell() {
             </div>
             <LanguageSwitch />
             <ThemeToggle />
-            <button type="button" className="icon-btn logout-btn" onClick={handleLogout} aria-label={t("nav.logout")} title={t("nav.logout")}>
+            <button type="button" className="icon-btn logout-btn" onClick={() => setLogoutOpen(true)} aria-label={t("nav.logout")} title={t("nav.logout")}>
               <LogOut size={18} />
             </button>
             <button
@@ -102,7 +104,7 @@ export function AppShell() {
                   </NavLink>
                 );
               })}
-              <button type="button" className="nav-item nav-logout" onClick={handleLogout}>
+              <button type="button" className="nav-item nav-logout" onClick={() => setLogoutOpen(true)}>
                 <LogOut size={20} />
                 <span>{t("nav.logout")}</span>
               </button>
@@ -119,6 +121,19 @@ export function AppShell() {
 
       <Footer />
       <QuickActions />
+      <ConfirmDialog
+        open={logoutOpen}
+        icon={LogOut}
+        title={t("confirm.logoutTitle")}
+        text={t("confirm.logoutText")}
+        confirmLabel={t("confirm.yesLogout")}
+        cancelLabel={t("confirm.cancel")}
+        onCancel={() => setLogoutOpen(false)}
+        onConfirm={() => {
+          setLogoutOpen(false);
+          handleLogout();
+        }}
+      />
     </div>
   );
 }
