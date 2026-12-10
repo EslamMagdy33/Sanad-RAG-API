@@ -32,8 +32,8 @@ export default function App() {
     <ThemeProvider>
       <LanguageProvider>
         <ToastProvider>
-          <ProfileProvider>
-            <AuthProvider>
+          <AuthProvider>
+            <ProfileProvider>
               <BrowserRouter>
                 <ErrorBoundary>
                   <Suspense fallback={<PageLoader />}>
@@ -56,8 +56,8 @@ export default function App() {
                   </Suspense>
                 </ErrorBoundary>
               </BrowserRouter>
-            </AuthProvider>
-          </ProfileProvider>
+            </ProfileProvider>
+          </AuthProvider>
         </ToastProvider>
       </LanguageProvider>
     </ThemeProvider>

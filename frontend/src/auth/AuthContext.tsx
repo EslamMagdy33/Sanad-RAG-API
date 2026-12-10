@@ -9,6 +9,7 @@ import {
 } from "react";
 import * as authApi from "../api/auth";
 import { setUnauthorizedHandler, tokenStore } from "../api/client";
+import { removeLegacyChatKeys } from "../chat/chatStorage";
 import type { components } from "../api/schema";
 
 type User = components["schemas"]["MeResponse"];
@@ -29,7 +30,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // أي 401 من أي request يرجّع المستخدم لصفحة الدخول
   useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => {
+      removeLegacyChatKeys();
+      setUser(null);
+    });
     return () => setUnauthorizedHandler(null);
   }, []);
 
@@ -72,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     authApi.logout();
+    removeLegacyChatKeys();
     setUser(null);
   }, []);
 

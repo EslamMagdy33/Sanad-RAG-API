@@ -21,6 +21,8 @@ import { streamQuery, type ChatEvent, type Source } from "../api/chat";
 import { listDocuments, type DocumentDto } from "../api/documents";
 import { errorKey, messageKeyForCode } from "../api/errors";
 import { useI18n } from "../i18n/LanguageContext";
+import { useAuth } from "../auth/AuthContext";
+import { chatsKey, removeLegacyChatKeys } from "../chat/chatStorage";
 import type { MessageKey } from "../i18n/messages";
 import { useToast } from "../components/Toast";
 import { Markdown } from "../components/Markdown";
@@ -33,8 +35,6 @@ const POLL_MS = 3000;
 const SLOW_MS = 8000;
 /** بعد المدة دي نوقف الانتظار ونعرض سبب واضح */
 const TIMEOUT_MS = 45000;
-const STORAGE_KEY = "sanad_conversations_v1";
-const LEGACY_KEY = "sanad_chat_v1";
 const MAX_SAVED_MESSAGES = 60;
 
 const SUGGESTIONS: { key: MessageKey; icon: LucideIcon }[] = [
@@ -82,10 +82,10 @@ function cleanMessages(list: Message[]): Message[] {
   return list.map((m) => ({ ...m, pending: false, slow: false }));
 }
 
-/** بيحمّل المحادثات المحفوظة، ولو فيه محادثة من النسخة القديمة بيحوّلها */
-function loadStore(): ChatStore {
+/** بيحمّل محادثات الحساب الحالي فقط */
+function loadStore(userId: string): ChatStore {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(chatsKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw) as ChatStore;
       if (parsed.conversations && parsed.conversations.length > 0) {
@@ -93,13 +93,6 @@ function loadStore(): ChatStore {
         const activeId = conversations.some((c) => c.id === parsed.activeId) ? parsed.activeId : conversations[0].id;
         return { conversations, activeId };
       }
-    }
-
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) {
-      const conv = newConversation(cleanMessages(JSON.parse(legacy) as Message[]).slice(-MAX_SAVED_MESSAGES));
-      localStorage.removeItem(LEGACY_KEY);
-      return { conversations: [conv], activeId: conv.id };
     }
   } catch {
     // لو البيانات المحفوظة تالفة، نبدأ من جديد
@@ -118,14 +111,19 @@ function shortTitle(text: string): string {
   return text.length > 48 ? `${text.slice(0, 48)}…` : text;
 }
 
-export function ChatPage() {
+function ChatPageInner({ userId }: { userId: string }) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const [params] = useSearchParams();
   const [docs, setDocs] = useState<DocumentDto[]>([]);
   const [documentId, setDocumentId] = useState(params.get("documentId") ?? "");
   const [input, setInput] = useState("");
-  const [store, setStore] = useState<ChatStore>(loadStore);
+  const [store, setStore] = useState<ChatStore>(() => loadStore(userId));
+
+  // المفاتيح القديمة (من غير userId) بتتمسح عند أول دخول
+  useEffect(() => {
+    removeLegacyChatKeys();
+  }, []);
   const [streaming, setStreaming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingDeleteChat, setPendingDeleteChat] = useState<string | null>(null);
@@ -184,7 +182,7 @@ export function ChatPage() {
           .filter((c) => c.messages.length > 0 || c.id === store.activeId)
           .map((c) => ({ ...c, messages: c.messages.filter((m) => !m.pending).slice(-MAX_SAVED_MESSAGES) })),
       };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+      localStorage.setItem(chatsKey(userId), JSON.stringify(toSave));
     } catch {
       // المساحة خلصت: المحادثات هتفضل في الصفحة الحالية بس
     }
@@ -641,4 +639,11 @@ export function ChatPage() {
       </div>
     </>
   );
+}
+
+/** بيغيّر الـ key بالـ userId، فلو حساب تاني دخل الـ state بتاع الحساب القديم بيتمسح من الذاكرة */
+export function ChatPage() {
+  const { user } = useAuth();
+  const userId = user?.id ?? "";
+  return <ChatPageInner key={userId} userId={userId} />;
 }

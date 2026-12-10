@@ -2,7 +2,8 @@ import type { components } from "./schema";
 
 type ApiProblem = components["schemas"]["ApiProblem"];
 
-export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:5152";
+// مسار نسبي: الـ Frontend والـ Backend على نفس الـ Origin (الـ Vite proxy بيوصل /api للباك)
+export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? "";
 
 const TOKEN_KEY = "sanad_token";
 

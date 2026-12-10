@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAuth } from "../auth/AuthContext";
 
 export type Profile = {
   displayName: string;
@@ -9,14 +10,18 @@ export type Profile = {
 };
 
 const EMPTY: Profile = { displayName: "", username: "", jobTitle: "", organization: "", avatar: null };
-const STORAGE_KEY = "sanad_profile";
+/** المفتاح القديم (من غير userId): بيتمسح، ومبيتقراش تاني */
+const LEGACY_KEY = "sanad_profile";
+const profileKey = (userId: string) => `sanad:profile:${userId}`;
 
 type ProfileValue = { profile: Profile; save: (next: Profile) => void };
 const ProfileContext = createContext<ProfileValue | null>(null);
 
-function readProfile(): Profile {
+/** بيقرأ بروفايل الحساب ده بس، ولو مفيش حساب بيرجع الفاضي */
+function readProfile(userId: string | null): Profile {
+  if (!userId) return EMPTY;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(profileKey(userId));
     return raw ? { ...EMPTY, ...(JSON.parse(raw) as Partial<Profile>) } : EMPTY;
   } catch {
     return EMPTY;
@@ -24,16 +29,38 @@ function readProfile(): Profile {
 }
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
-  const [profile, setProfile] = useState<Profile>(readProfile);
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
 
-  const save = useCallback((next: Profile) => {
-    setProfile(next);
+  // كل بروفايل محفوظ مع الـ userId بتاعه، فالحساب التاني مبيشوفش صورة الأول
+  const [state, setState] = useState<{ userId: string | null; profile: Profile }>(() => ({
+    userId,
+    profile: readProfile(userId),
+  }));
+
+  useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.removeItem(LEGACY_KEY);
     } catch {
-      // الصورة كبيرة أو المساحة خلصت: الحفظ هيفضل في الذاكرة لحد ما الصفحة تتقفل
+      // التخزين مش متاح
     }
   }, []);
+
+  // لو الحساب اتغير، نقرأ بروفايله من غير ما نعرض بروفايل الحساب اللي قبله
+  const profile = state.userId === userId ? state.profile : readProfile(userId);
+
+  const save = useCallback(
+    (next: Profile) => {
+      setState({ userId, profile: next });
+      if (!userId) return;
+      try {
+        localStorage.setItem(profileKey(userId), JSON.stringify(next));
+      } catch {
+        // الصورة كبيرة أو المساحة خلصت: الحفظ هيفضل في الذاكرة لحد ما الصفحة تتقفل
+      }
+    },
+    [userId],
+  );
 
   const value = useMemo(() => ({ profile, save }), [profile, save]);
   return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
