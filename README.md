@@ -2,58 +2,53 @@
 
 **Turn documents into answers you can verify.**
 
-Sanad is an Arabic-first Retrieval-Augmented Generation (RAG) platform.
-Users upload documents, ask questions in natural language, and get answers
-grounded in their own files, with citations (file name + page) so every
-answer can be checked against its source.
+Sanad is an Arabic-first Retrieval-Augmented Generation (RAG) platform. Users upload documents, ask questions in natural language, and get answers grounded in their own files, with citations (file name + page) so every answer can be checked against its source.
+
+> Graduation project, DEPI Full Stack .NET track.
 
 ## Why Sanad?
-Generic chatbots answer from what the model memorized, and they hallucinate.
-Sanad answers only from the uploaded documents, and when the documents don't
-contain enough evidence, it says so instead of guessing.
+Generic chatbots answer from what the model memorized and can hallucinate. Sanad answers only from the user's documents, and when they don't contain enough evidence it says so instead of guessing.
 
 ## Features
-- Document upload with background processing (text extraction, chunking, embeddings)
-- Arabic-aware semantic search using vector similarity (pgvector)
-- RAG-based Q&A with streaming responses (SSE)
-- Source citations for every answer
-- Insufficient-evidence handling: "I don't know" instead of hallucination
-- JWT authentication with per-user document isolation
-- Dockerized setup with CI via GitHub Actions
+- Document upload (PDF / TXT, up to 10 MB) with background processing and live status (`Pending → Processing → Ready / Failed`)
+- Arabic-aware text extraction, including PDFs that store Arabic in visual (reversed) order
+- Semantic search with pgvector (cosine similarity, HNSW index)
+- Streaming answers (Server-Sent Events) with source citations
+- Insufficient-evidence handling: a similarity threshold plus a model-level "no answer" signal
+- JWT authentication with strict per-user document isolation
+- React + TypeScript frontend with RTL support
+- Multi-stage Dockerfile 
+- HealthCheck + depends_on: service_healthy to stop API Running without Postgres
+
+## How it works
+1. **Ingest:** upload → extract text per page → chunk (≤ 800 chars, sentence-aware, with overlap) → embeddings (Gemini, 768 dims) → store in PostgreSQL.
+2. **Retrieve:** embed the question → top-K chunks by cosine similarity, filtered by user in the same query.
+3. **Guard:** if no chunk passes the similarity threshold, the LLM is not called and the answer is "insufficient".
+4. **Generate:** retrieved chunks go to the LLM with a strict prompt (answer only from context; context is data, not instructions); the answer streams back.
+5. **Cite:** the sources shown are the chunks closest to the best match, with the most relevant sentence as the snippet.
 
 ## Tech Stack
 | Layer | Technology |
 |---|---|
-| API | ASP.NET Core Web API, C# |
-| AI orchestration | Semantic Kernel / Microsoft.Extensions.AI |
-| Database | PostgreSQL + pgvector, EF Core |
+| API | ASP.NET Core (Minimal APIs), C#, Clean Architecture |
+| Data | PostgreSQL + pgvector, EF Core |
 | Background jobs | Hangfire |
+| AI | Gemini API (embeddings + chat), behind `IEmbeddingService` / `ILlmService` |
+| PDF | PdfPig + a custom Arabic ordering fix |
 | Auth | ASP.NET Core Identity + JWT |
-| DevOps | Docker, GitHub Actions |
+| Frontend | React, TypeScript, Vite |
+| Tests / CI | xUnit, NSubstitute, GitHub Actions |
 
-## How It Works
-1. **Ingest**: upload a file, extract text, split into chunks, generate embeddings, store vectors.
-2. **Retrieve**: embed the question, find the most similar chunks.
-3. **Generate**: build a prompt from the retrieved chunks and ask the LLM to answer only from them.
-4. **Cite**: return the answer with the source file and page for each chunk used.
-
-## Architecture
-## Database Design
-
+## Database
 ```mermaid
 erDiagram
     USER ||--o{ DOCUMENT : uploads
-    USER ||--o{ CONVERSATION : owns
     DOCUMENT ||--o{ CHUNK : "split into"
-    CONVERSATION ||--o{ MESSAGE : contains
-    MESSAGE ||--o{ MESSAGE_SOURCE : cites
-    CHUNK ||--o{ MESSAGE_SOURCE : "used in"
 
     USER {
         guid Id PK
         string Email
         string PasswordHash
-        datetime CreatedAt
     }
     DOCUMENT {
         guid Id PK
@@ -75,41 +70,47 @@ erDiagram
         string Text
         vector Embedding
     }
-    CONVERSATION {
-        guid Id PK
-        guid UserId FK
-        string Title
-        datetime CreatedAt
-    }
-    MESSAGE {
-        guid Id PK
-        guid ConversationId FK
-        int Role
-        string Content
-        bool InsufficientEvidence
-        datetime CreatedAt
-    }
-    MESSAGE_SOURCE {
-        guid Id PK
-        guid MessageId FK
-        guid ChunkId FK
-        float Score
-    }
 ```
 
-## Live Demo
-(link here)
-
 ## Evaluation
-Tested on 20 hand-written Arabic questions with known answers:
-- Correct answer: X/20
-- Correct source cited: X/20
-- Correctly refused when no answer exists: X/5
+Hand-written questions over [N] Arabic documents ([list: HR policy, procurement procedure, FTTH operations, training center guide]):
 
-## Getting Started
-(docker compose up instructions here)
+| Metric | Result |
+|---|---|
+| Correct answer | [X / Y] |
+| Correct source cited | [X / Y] |
+| Correctly refused (answer not in documents) | [X / Y] |
+
+Caveat: the documents are small and partly synthetic, so these numbers are an indication, not a benchmark.
+
+## Getting started
+Requirements: .NET SDK, Docker Desktop, Node.js 22, a free Gemini API key from Google AI Studio.
+
+```bash
+git clone <repo-url> && cd <repo>
+docker compose up -d                       # PostgreSQL + pgvector
+
+dotnet tool install --global dotnet-ef
+dotnet user-secrets init --project src/Sanad.Api
+dotnet user-secrets set "Jwt:Key" "<random string, 32+ chars>" --project src/Sanad.Api
+dotnet user-secrets set "Gemini:ApiKey" "<your key>" --project src/Sanad.Api
+dotnet ef database update -p src/Sanad.Infrastructure -s src/Sanad.Api
+dotnet run --project src/Sanad.Api --launch-profile http   # API on :5152
+
+cd frontend && npm install && npm run dev                  # UI on :5173
+```
+Secrets are kept in user-secrets and never committed.
+
+## Known limitations
+- Scanned PDFs (images) are not supported: they are marked `Failed` with a clear reason. No OCR yet.
+- Tables in some PDFs may extract with an unusual cell order, which can affect answers about table values.
+- Arabic order detection for PDFs is heuristic and may not cover every file.
+- Free-tier AI limits apply: processing large files can be slow, and requests may be rate-limited.
+- Source citation is chunk-based (closest chunks), not model-attributed.
+- Don't upload sensitive documents: on the Gemini free tier, inputs may be used by Google to improve its products.
 
 ## Roadmap
-- Multi-tenant workspaces
-- Conversation history
-- Support for more file types
+rate limiting, DOCX support, OCR, multi-tenant workspaces.
+
+## Team
+Backend, AI and architecture: [Eslam Magdy]. Frontend: [Nourhan Karam & Sama Mohammed].
