@@ -10,6 +10,7 @@
 *.userosscache
 *.sln.docstates
 *.env
+storage/
 
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
@@ -428,3 +429,4 @@ FodyWeavers.xsd
 #*.lscache
 
 src/Sanad.Api/storage/
+q.json

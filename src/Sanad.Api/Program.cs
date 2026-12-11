@@ -1,6 +1,7 @@
 
 using Hangfire;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Sanad.Api.Endpoints;
@@ -8,6 +9,7 @@ using Sanad.Application;
 using Sanad.Application.Query;
 using Sanad.Infrastructure;
 using Sanad.Infrastructure.Auth;
+using Sanad.Infrastructure.Persistence;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -56,13 +58,25 @@ builder.Services.AddCors(o => o.AddPolicy("frontend", p =>
      .AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
+
+if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    scope.ServiceProvider.GetRequiredService<SanadDbContext>().Database.Migrate();
+}
+
 app.UseCors("frontend");
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapAuthEndpoints();
 app.MapDocumentEndpoints();
 app.MapQueryEndpoints();
+
+app.MapFallbackToFile("index.html");
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
